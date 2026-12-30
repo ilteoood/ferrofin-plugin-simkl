@@ -635,6 +635,24 @@ fn fallback_stop(
     }
 }
 
+pub fn manual_start(user_id: &str, item_id: &str, progress: f32) -> Result<String, String> {
+    config::load_auth(user_id).ok_or_else(|| "Log in to Simkl first".to_owned())?;
+    let item = find_item(user_id, item_id).ok_or_else(|| "Item not found".to_owned())?;
+    let context = context_from_item(user_id, &item)
+        .ok_or_else(|| "Only a movie or an episode can be scrobbled.".to_owned())?;
+    let payload = simkl::build_scrobble_request(&context, progress)
+        .ok_or_else(|| "Only a movie or an episode can be scrobbled.".to_owned())?;
+    let allow_rewatch = PluginConfig::load()
+        .user(user_id)
+        .map(|config| config.allow_rewatch)
+        .unwrap_or(false);
+    let outcome = simkl::scrobble(user_id, "start", &payload, allow_rewatch);
+    match outcome {
+        ScrobbleOutcome::Success { .. } => Ok("ok".to_owned()),
+        other => Err(outcome_label(&other)),
+    }
+}
+
 fn outcome_label(outcome: &ScrobbleOutcome) -> String {
     match outcome {
         ScrobbleOutcome::Success { .. } => "ok".to_owned(),

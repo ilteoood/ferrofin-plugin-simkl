@@ -4,7 +4,7 @@ use crate::bindings::ferrofin::plugin::host;
 use crate::bindings::ferrofin::plugin::types::{ItemQuery, ItemSummary, UserDataUpdate};
 use crate::config::{self, log, ImportState, PluginConfig};
 use crate::simkl::{self, ApiError};
-use crate::util::{normalize_title, now_epoch, parse_episode_coords};
+use crate::util::{normalize_title, now_epoch, parse_episode_coords, parse_iso};
 
 const LIBRARY_LIMIT: u32 = 1000;
 
@@ -39,23 +39,58 @@ pub fn run_manual(user_id: &str, full: bool, reset: bool) -> Value {
     }
 }
 
-fn run(user_id: &str, full: bool, reset: bool, scheduled: bool) -> Result<ImportState, String> {
-    if config::load_auth(user_id).is_none() {
+fn run(
+    user_id: &str,
+    force_full: bool,
+    reset: bool,
+    scheduled: bool,
+) -> Result<ImportState, String> {
+    let Some(auth) = config::load_auth(user_id) else {
         return Err("Log in to Simkl first".to_owned());
-    }
+    };
+    let account_anchor = config::account_anchor(&auth);
     let mut state = if reset {
         ImportState::default()
     } else {
         config::load_import_state(user_id)
     };
+    if reset || (!state.cursor_account.is_empty() && state.cursor_account != account_anchor) {
+        state.full_import_at = None;
+        state.synced_at_simkl.clear();
+        state.cursor_shows.clear();
+        state.cursor_anime.clear();
+        state.cursor_movies.clear();
+    }
     let started = now_epoch();
     state.last_import_at = Some(started);
     if scheduled {
         state.last_auto_run_at = Some(started);
     }
+    state.cursor_account = account_anchor;
     config::save_import_state(user_id, &state)?;
 
-    let date_from = if full { None } else { state.synced_at };
+    let full = force_full || state.full_import_at.is_none();
+    let activities = match simkl::activities(user_id) {
+        Ok(activities) => activities,
+        Err(error) => {
+            let message = import_error(&error);
+            state.last_import_summary = Some(message.clone());
+            config::save_import_state(user_id, &state)?;
+            return Err(message);
+        }
+    };
+    let changed = changed_types(&state, &activities, full);
+    if !full && changed.is_empty() {
+        state.last_import_summary = Some("Nothing new on Simkl since the last import.".to_owned());
+        config::save_import_state(user_id, &state)?;
+        return Ok(state);
+    }
+
+    let date_from = if full || state.synced_at_simkl.is_empty() {
+        None
+    } else {
+        parse_iso(&state.synced_at_simkl)
+    };
     let response = match simkl::all_items(user_id, full, date_from) {
         Ok(response) => response,
         Err(error) => {
@@ -68,15 +103,79 @@ fn run(user_id: &str, full: bool, reset: bool, scheduled: bool) -> Result<Import
 
     let summary = apply_history(user_id, &response)?;
     state.last_import_summary = Some(summary);
+    for (name, activity_key) in ACTIVITY_BUCKETS {
+        if !full && !changed.contains(&name) {
+            continue;
+        }
+        let Some(latest) = activity_latest(&activities, activity_key) else {
+            continue;
+        };
+        let current = state_cursor(&state, name);
+        if full || current.is_empty() || latest.as_str() > current {
+            let replacement = latest;
+            match name {
+                "shows" => state.cursor_shows = replacement,
+                "anime" => state.cursor_anime = replacement,
+                "movies" => state.cursor_movies = replacement,
+                _ => {}
+            }
+        }
+    }
     if full {
         state.full_import_at = Some(started);
     }
-    state.synced_at = Some(started);
-    state.cursor_account = config::load_auth(user_id)
-        .map(|auth| crate::util::fnv1a_hex(&auth.access_token))
-        .unwrap_or_default();
+    state.synced_at_simkl = activities
+        .get("all")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     config::save_import_state(user_id, &state)?;
     Ok(state)
+}
+
+const ACTIVITY_BUCKETS: [(&str, &str); 3] = [
+    ("shows", "tv_shows"),
+    ("anime", "anime"),
+    ("movies", "movies"),
+];
+
+fn state_cursor<'a>(state: &'a ImportState, name: &str) -> &'a str {
+    match name {
+        "shows" => &state.cursor_shows,
+        "anime" => &state.cursor_anime,
+        "movies" => &state.cursor_movies,
+        _ => "",
+    }
+}
+
+fn activity_latest(activities: &Value, key: &str) -> Option<String> {
+    let bucket = activities.get(key)?;
+    let mut latest: Option<&str> = None;
+    for field in ["watching", "hold", "completed", "dropped", "notinteresting"] {
+        if let Some(value) = bucket.get(field).and_then(Value::as_str) {
+            if !value.is_empty() && latest.is_none_or(|current| value > current) {
+                latest = Some(value);
+            }
+        }
+    }
+    latest.map(str::to_owned)
+}
+
+fn changed_types(state: &ImportState, activities: &Value, full: bool) -> Vec<&'static str> {
+    if full {
+        return ACTIVITY_BUCKETS.iter().map(|(name, _)| *name).collect();
+    }
+    let mut changed = Vec::new();
+    for (name, key) in ACTIVITY_BUCKETS {
+        let Some(latest) = activity_latest(activities, key) else {
+            continue;
+        };
+        let current = state_cursor(state, name);
+        if current.is_empty() || latest.as_str() > current {
+            changed.push(name);
+        }
+    }
+    changed
 }
 
 fn import_error(error: &ApiError) -> String {
@@ -476,5 +575,21 @@ mod tests {
             find_by_title_year(&items, "dune", Some(2021)).unwrap().id,
             "b"
         );
+    }
+    #[test]
+    fn activity_cursors_follow_latest_bucket() {
+        let state = ImportState::default();
+        let activities = json!({
+            "tv_shows": {"watching": "2026-01-01T00:00:00Z", "completed": "2026-02-01T00:00:00Z"},
+            "anime": {"completed": null},
+            "movies": {"watching": "2025-12-01T00:00:00Z"}
+        });
+        let changed = changed_types(&state, &activities, false);
+        assert_eq!(changed, vec!["shows", "movies"]);
+        assert_eq!(
+            activity_latest(&activities, "tv_shows").as_deref(),
+            Some("2026-02-01T00:00:00Z")
+        );
+        assert_eq!(activity_latest(&activities, "anime"), None);
     }
 }

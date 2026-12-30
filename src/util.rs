@@ -20,6 +20,29 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (if month <= 2 { y + 1 } else { y }, month, day)
 }
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = year - if month <= 2 { 1 } else { 0 };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let month_index = i64::from(if month > 2 { month - 3 } else { month + 9 });
+    let doy = (153 * month_index + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn parse_iso(value: &str) -> Option<i64> {
+    let value = value.trim();
+    if value.len() < 19 {
+        return None;
+    }
+    let year: i64 = value.get(0..4)?.parse().ok()?;
+    let month: u32 = value.get(5..7)?.parse().ok()?;
+    let day: u32 = value.get(8..10)?.parse().ok()?;
+    let hour: i64 = value.get(11..13)?.parse().ok()?;
+    let minute: i64 = value.get(14..16)?.parse().ok()?;
+    let second: i64 = value.get(17..19)?.parse().ok()?;
+    Some(days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second)
+}
 
 pub fn format_iso(epoch: i64) -> String {
     let days = epoch.div_euclid(86400);
@@ -212,5 +235,12 @@ mod tests {
         let parsed = parse_query("a=hello%20world&b=1");
         assert_eq!(parsed.get("a").map(String::as_str), Some("hello world"));
         assert_eq!(percent_encode("a b"), "a%20b");
+    }
+    #[test]
+    fn parse_iso_round_trips_format() {
+        let stamp = format_iso(1_700_000_000);
+        assert_eq!(parse_iso(&stamp), Some(1_700_000_000));
+        assert_eq!(parse_iso("2023-11-14T22:13:20Z"), Some(1_700_000_000));
+        assert_eq!(parse_iso("bad"), None);
     }
 }

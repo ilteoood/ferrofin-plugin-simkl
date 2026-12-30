@@ -4,6 +4,15 @@ const PAGE_TEMPLATE: &str = r##"<div id="simklConfigPage" data-role="page" class
       <h1>__NAME__</h1>
 
       <section class="verticalSection">
+        <h2 class="sectionTitle">User</h2>
+        <div class="inputContainer">
+          <label class="inputLabel" for="simklUserSelector">Ferrofin user</label>
+          <select is="emby-select" id="simklUserSelector" class="emby-select"></select>
+          <div class="fieldDescription">Each user has their own Simkl connection, scrobbling preferences and import state.</div>
+        </div>
+      </section>
+
+      <section class="verticalSection">
         <h2 class="sectionTitle">Simkl account</h2>
         <div id="simklAccountStatus" class="fieldDescription">Checking connection…</div>
         <div id="simklDeviceCode" class="fieldDescription" style="display:none">
@@ -81,7 +90,9 @@ const PAGE_TEMPLATE: &str = r##"<div id="simklConfigPage" data-role="page" class
       return String(value || '').trim().toLowerCase();
     }
 
-    function currentUserId() {
+    var selectedUserId = '';
+
+    function dashboardUserId() {
       if (window.ApiClient && typeof window.ApiClient.getCurrentUserId === 'function') {
         return window.ApiClient.getCurrentUserId();
       }
@@ -89,6 +100,48 @@ const PAGE_TEMPLATE: &str = r##"<div id="simklConfigPage" data-role="page" class
         return window.Dashboard.getCurrentUserId();
       }
       return '';
+    }
+
+    function currentUserId() {
+      return selectedUserId || dashboardUserId();
+    }
+
+    function loadUsers() {
+      if (!window.ApiClient || typeof window.ApiClient.getUsers !== 'function') {
+        selectedUserId = normalizeGuid(dashboardUserId());
+        return Promise.resolve();
+      }
+      return window.ApiClient.getUsers().then(function (users) {
+        var select = element('simklUserSelector');
+        var initial = normalizeGuid(dashboardUserId());
+        select.innerHTML = '';
+        (users || []).forEach(function (user) {
+          var option = document.createElement('option');
+          option.value = normalizeGuid(user.Id);
+          option.textContent = user.Name || option.value;
+          select.appendChild(option);
+        });
+        if (!select.options.length) {
+          selectedUserId = initial;
+          return;
+        }
+        var matching = Array.prototype.some.call(select.options, function (option) {
+          return option.value === initial;
+        });
+        select.value = matching ? initial : select.options[0].value;
+        selectedUserId = select.value;
+      }).catch(function () {
+        selectedUserId = normalizeGuid(dashboardUserId());
+      });
+    }
+
+    function applyUserRow(row) {
+      element('simklScrobbleMovies').checked = row.scrobbleMovies !== false;
+      element('simklScrobbleShows').checked = row.scrobbleShows !== false;
+      element('simklAllowRewatch').checked = row.allowRewatch === true;
+      element('simklMinLength').value = row.minLength == null ? 5 : row.minLength;
+      element('simklAutoImport').checked = row.autoImport === true;
+      element('simklAutoImportHours').value = row.autoImportHours == null ? 24 : row.autoImportHours;
     }
 
     function apiUrl(path, userId) {
@@ -216,20 +269,25 @@ const PAGE_TEMPLATE: &str = r##"<div id="simklConfigPage" data-role="page" class
 
     page.addEventListener('pageshow', function () {
       window.Dashboard.showLoadingMsg();
-      var userId = currentUserId();
-      loadUserRow().then(function (loaded) {
-        var row = loaded.row;
-        element('simklScrobbleMovies').checked = row.scrobbleMovies !== false;
-        element('simklScrobbleShows').checked = row.scrobbleShows !== false;
-        element('simklAllowRewatch').checked = row.allowRewatch === true;
-        element('simklMinLength').value = row.minLength == null ? 5 : row.minLength;
-        element('simklAutoImport').checked = row.autoImport === true;
-        element('simklAutoImportHours').value = row.autoImportHours == null ? 24 : row.autoImportHours;
+      loadUsers().then(loadUserRow).then(function (loaded) {
+        applyUserRow(loaded.row);
         return Promise.all([refreshAccount(), refreshImportStatus()]);
       }).catch(function (error) {
         window.Dashboard.processErrorResponse(error);
       }).finally(function () {
         window.Dashboard.hideLoadingMsg();
+      });
+    });
+
+    element('simklUserSelector').addEventListener('change', function () {
+      selectedUserId = normalizeGuid(this.value);
+      stopPolling();
+      showDeviceCode(null);
+      loadUserRow().then(function (loaded) {
+        applyUserRow(loaded.row);
+        return Promise.all([refreshAccount(), refreshImportStatus()]);
+      }).catch(function (error) {
+        window.Dashboard.processErrorResponse(error);
       });
     });
 

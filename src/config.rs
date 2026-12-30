@@ -76,7 +76,7 @@ pub struct ImportState {
     pub last_import_at: Option<i64>,
     pub last_import_summary: Option<String>,
     pub full_import_at: Option<i64>,
-    pub synced_at: Option<i64>,
+    pub synced_at_simkl: String,
     pub last_auto_run_at: Option<i64>,
     pub cursor_shows: String,
     pub cursor_anime: String,
@@ -137,6 +137,27 @@ pub fn load_ids(item_id: &str) -> HashMap<String, String> {
     host::get_state(&item_ids_key(item_id))
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+pub fn save_ids(item_id: &str, ids: &HashMap<String, String>) -> Result<(), String> {
+    if ids.is_empty() {
+        return host::set_state(&item_ids_key(item_id), None);
+    }
+    let bytes = serde_json::to_vec(ids).map_err(|error| error.to_string())?;
+    host::set_state(&item_ids_key(item_id), Some(&bytes))
+}
+
+pub fn is_oauth2_token(token: &str) -> bool {
+    token.starts_with("simkl_at_")
+}
+
+pub fn account_anchor(auth: &Auth) -> String {
+    let token = if is_oauth2_token(&auth.access_token) && !auth.refresh_token.is_empty() {
+        &auth.refresh_token
+    } else {
+        &auth.access_token
+    };
+    crate::util::fnv1a_hex(token)
 }
 
 #[cfg(test)]

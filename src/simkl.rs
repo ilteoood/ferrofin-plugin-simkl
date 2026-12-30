@@ -380,6 +380,11 @@ fn expect_ok(response: ApiResponse) -> Result<Value, ApiError> {
     }
 }
 
+pub fn activities(user_id: &str) -> Result<Value, ApiError> {
+    let response = authorized_request(user_id, "GET", "/sync/activities", None, &[])?;
+    expect_ok(response)
+}
+
 pub fn all_items(user_id: &str, full: bool, date_from: Option<i64>) -> Result<Value, ApiError> {
     let mut path = String::from(
         "/sync/all-items?extended=full_anime_seasons&episode_watched_at=yes&episode_tvdb_id=yes&include_all_episodes=yes",

@@ -40,6 +40,37 @@ pub fn handle_request(request: &PluginRequest) -> PluginResponse {
         ("POST", "/import/reset") => with_user(request, &query, |user| {
             json_response(200, history::run_manual(user, true, true))
         }),
+        ("POST", "/scrobble/start") => with_user(request, &query, |user| {
+            let Some(item_id) = query
+                .get("itemId")
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+            else {
+                return json_response(400, json!({"error": "itemId is required"}));
+            };
+            let progress = query
+                .get("progress")
+                .and_then(|value| value.parse::<f32>().ok())
+                .unwrap_or(0.0)
+                .clamp(0.0, 100.0);
+            match crate::scrobble::manual_start(user, item_id, progress) {
+                Ok(_) => json_response(200, json!({"ok": true})),
+                Err(error) => json_response(502, json!({"error": error})),
+            }
+        }),
+        ("POST", "/sync/playback") => with_user(request, &query, |user| {
+            let Some(item_id) = query
+                .get("itemId")
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+            else {
+                return json_response(400, json!({"error": "itemId is required"}));
+            };
+            match crate::scrobble::manual_start(user, item_id, 0.0) {
+                Ok(_) => json_response(200, json!({"ok": true})),
+                Err(error) => json_response(502, json!({"error": error})),
+            }
+        }),
         _ => json_response(404, json!({"error": "not found"})),
     };
     response

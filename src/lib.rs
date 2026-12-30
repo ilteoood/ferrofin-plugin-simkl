@@ -162,6 +162,9 @@ impl Guest for Plugin {
             "PlaybackStart" | "PlaybackProgress" | "PlaybackStopped" => {
                 scrobble::on_event(&event_name, &event_json);
             }
+            "SessionStarted" | "AuthenticationSucceeded" | "LibraryChanged" => {
+                history::run_scheduled();
+            }
             _ => {}
         }
     }
@@ -185,9 +188,14 @@ impl Guest for Plugin {
     /// never touched. An `Err` counts as a provider failure: the next scan
     /// asks again.
     fn metadata_lookup(
-        _item: ItemSummary,
-        _provider_ids: Vec<(String, String)>,
+        item: ItemSummary,
+        provider_ids: Vec<(String, String)>,
     ) -> Result<Option<MetadataResult>, String> {
+        let ids = provider_ids
+            .into_iter()
+            .filter(|(key, value)| !key.trim().is_empty() && !value.trim().is_empty())
+            .collect();
+        config::save_ids(&item.id, &ids)?;
         Ok(None)
     }
 }
