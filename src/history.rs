@@ -275,8 +275,9 @@ fn apply_movie(
         stats.movies_missing += 1;
         return;
     };
-    mark_played(user_id, &movie, marked, stats);
-    stats.movies_marked += 1;
+    if mark_played(user_id, &movie, marked, stats) {
+        stats.movies_marked += 1;
+    }
 }
 
 fn apply_show(
@@ -303,7 +304,7 @@ fn apply_show(
         stats.shows_missing += 1;
         return Ok(());
     };
-    let episodes = match library_items(user_id, "Episode", Some(&series.id)) {
+    let episodes = match series_episodes(user_id, &series.id) {
         Ok(items) => items,
         Err(error) => {
             log(
@@ -349,8 +350,9 @@ fn apply_show(
                 .cloned();
             if let Some(id) = id {
                 matched_any = true;
-                mark_played(user_id, &id, marked, stats);
-                stats.episodes_marked += 1;
+                if mark_played(user_id, &id, marked, stats) {
+                    stats.episodes_marked += 1;
+                }
             } else {
                 stats.episodes_missing += 1;
             }
@@ -360,6 +362,14 @@ fn apply_show(
         stats.shows_missing += 1;
     }
     Ok(())
+}
+
+fn series_episodes(user_id: &str, series_id: &str) -> Result<Vec<ItemSummary>, String> {
+    let mut episodes = Vec::new();
+    for season in library_items(user_id, "Season", Some(series_id))? {
+        episodes.extend(library_items(user_id, "Episode", Some(&season.id))?);
+    }
+    Ok(episodes)
 }
 
 fn episode_number(episode: &Value) -> i32 {
@@ -411,13 +421,13 @@ fn mark_played(
     item: &ItemSummary,
     marked: &mut std::collections::HashSet<String>,
     stats: &mut Stats,
-) {
+) -> bool {
     if !marked.insert(item.id.clone()) {
-        return;
+        return false;
     }
     if item.played == Some(true) {
         stats.already_played += 1;
-        return;
+        return false;
     }
     let update = UserDataUpdate {
         played: Some(true),
@@ -425,12 +435,13 @@ fn mark_played(
         playback_position_ticks: None,
     };
     match host::set_user_data(user_id, &item.id, update) {
-        Ok(()) => {}
+        Ok(()) => true,
         Err(error) => {
             log(
                 crate::bindings::ferrofin::plugin::types::LogLevel::Warn,
                 &format!("Could not mark item {} as played: {error}", item.id),
             );
+            false
         }
     }
 }
