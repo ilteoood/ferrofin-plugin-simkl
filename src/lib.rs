@@ -163,7 +163,7 @@ impl Guest for Plugin {
                 scrobble::on_event(&event_name, &event_json);
             }
             "SessionStarted" | "AuthenticationSucceeded" | "LibraryChanged" => {
-                history::run_scheduled();
+                history::run_for_event(&event_name, &event_json);
             }
             _ => {}
         }

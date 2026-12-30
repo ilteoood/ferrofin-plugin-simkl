@@ -490,28 +490,57 @@ pub fn run_scheduled() {
     for user in plugin_config.user_configs.iter().filter(|user| {
         user.auto_import && !user.id.is_empty() && config::load_auth(&user.id).is_some()
     }) {
-        let state = config::load_import_state(&user.id);
-        let interval_seconds = i64::from(user.auto_import_hours.max(1)) * 3600;
-        if let Some(last_auto) = state.last_auto_run_at {
-            if now_epoch() - last_auto < interval_seconds - 300 {
-                continue;
-            }
+        run_if_due(&user.id, i64::from(user.auto_import_hours.max(1)));
+    }
+}
+
+pub fn run_for_event(event_name: &str, event_json: &str) {
+    if !matches!(event_name, "SessionStarted" | "AuthenticationSucceeded") {
+        run_scheduled();
+        return;
+    }
+    let Some(user_id) = event_user_id(event_json) else {
+        return;
+    };
+    let plugin_config = PluginConfig::load();
+    let config = plugin_config.user(&user_id).cloned().unwrap_or_default();
+    if config.auto_import && config::load_auth(&user_id).is_some() {
+        run_if_due(&user_id, i64::from(config.auto_import_hours.max(1)));
+    }
+}
+
+fn event_user_id(event_json: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(event_json).ok()?;
+    value
+        .get("UserId")
+        .or_else(|| value.get("userId"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn run_if_due(user_id: &str, auto_import_hours: i64) {
+    let state = config::load_import_state(user_id);
+    let interval_seconds = auto_import_hours.max(1) * 3600;
+    if let Some(last_auto) = state.last_auto_run_at {
+        if now_epoch() - last_auto < interval_seconds - 300 {
+            return;
         }
-        let full = state.full_import_at.is_none();
-        match run(&user.id, full, false, true) {
-            Ok(state) => log(
-                crate::bindings::ferrofin::plugin::types::LogLevel::Info,
-                &format!(
-                    "Simkl automatic import for {}: {}",
-                    user.id,
-                    state.last_import_summary.unwrap_or_default()
-                ),
+    }
+    let full = state.full_import_at.is_none();
+    match run(user_id, full, false, true) {
+        Ok(state) => log(
+            crate::bindings::ferrofin::plugin::types::LogLevel::Info,
+            &format!(
+                "Simkl automatic import for {}: {}",
+                user_id,
+                state.last_import_summary.unwrap_or_default()
             ),
-            Err(error) => log(
-                crate::bindings::ferrofin::plugin::types::LogLevel::Warn,
-                &format!("Simkl automatic import for {} failed: {error}", user.id),
-            ),
-        }
+        ),
+        Err(error) => log(
+            crate::bindings::ferrofin::plugin::types::LogLevel::Warn,
+            &format!("Simkl automatic import for {} failed: {error}", user_id),
+        ),
     }
 }
 
@@ -575,6 +604,12 @@ mod tests {
             find_by_title_year(&items, "dune", Some(2021)).unwrap().id,
             "b"
         );
+    }
+    #[test]
+    fn event_user_id_reads_session_payload() {
+        assert_eq!(event_user_id(r#"{"UserId":"u1"}"#).as_deref(), Some("u1"));
+        assert_eq!(event_user_id(r#"{"userId":"u2"}"#).as_deref(), Some("u2"));
+        assert_eq!(event_user_id("{}"), None);
     }
     #[test]
     fn activity_cursors_follow_latest_bucket() {
