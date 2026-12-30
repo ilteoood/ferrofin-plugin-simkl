@@ -1,55 +1,30 @@
-# ─────────────────────────────────────────────────────────────────────────
-# Ferrofin plugin — build config. You should not need to touch anything here
-# except the [package] name/version/description.
-#
-# Build:  ./build.sh   (or:  cargo build --release --target wasm32-wasip2)
-# Output: dist/<name>.wasm  →  drop into {ferrofin_data_dir}/plugins/, restart
-# ─────────────────────────────────────────────────────────────────────────
 [package]
-# TODO: rename this to your plugin's crate name (lowercase-with-dashes).
-name = "ferrofin-plugin-template"
-version = "0.2.1"
+name = "ferrofin-plugin-simkl"
+version = "0.1.0"
 edition = "2021"
-# TODO: choose your plugin's license (this is YOUR code). See README "Licensing".
 license = "MIT OR Apache-2.0"
-description = "A Ferrofin WASM plugin."
+description = "Scrobble movies, TV shows and anime to Simkl and import your Simkl watch history."
 publish = false
 
-# ── Your plugin's identity — the single source of truth ─────────────────
-# Read by build.rs (which feeds descriptor() in src/lib.rs) AND by
-# scripts/gen-manifest.sh (which builds the repository manifest), so the id
-# your plugin reports at runtime can never drift from the catalog entry.
-# ⚠️ TODO after cloning: run `uuidgen` and replace the guid — two plugins
-# with the same guid collide.
 [package.metadata.ferrofin]
-guid = "77d9370b-2875-44f8-be55-decd46652c49"
-name = "Hello Ferrofin"
-description = "The hello-world Ferrofin plugin: logs a greeting from a scheduled task."
-owner = "mangoleaf"
+guid = "cd932f1f-eca1-455c-9dd9-bbcae53be6a8"
+name = "Simkl"
+description = "Scrobble your watched Movies, TV Shows and Anime to Simkl and share your progress with friends!"
+owner = "ilteoood"
 category = "General"
-# YOUR PLUGIN'S ENTIRE PUBLIC NETWORK REACH — the auditable egress allowlist,
-# enforced by the server (deny-by-default; empty = no internet access at all).
-# Exact hosts, "*.sub.example" wildcards, or "*" for user-configured
-# destinations (the server warns loudly about "*" plugins at load).
-egress = []
+egress = ["api.simkl.com"]
 
-# A WASM component is a standalone artifact, not part of a Cargo workspace.
 [workspace]
 
 [lib]
-# cdylib is what compiles to a `.wasm` on the wasm32-wasip2 target.
 crate-type = ["cdylib"]
 
 [dependencies]
-# The only required dependency: it turns wit/ferrofin-plugin.wit into the Rust
-# `Guest` trait + `host` bindings you implement in src/lib.rs.
 wit-bindgen = "0.63"
-# Add whatever your plugin needs (serde_json is a common one for parsing the
-# config JSON and any http-fetch response bodies). Remember: no crate that
-# touches the filesystem or opens sockets will work — the sandbox denies both.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.release]
-# Small artifacts load faster and keep the plugin's memory footprint low.
 opt-level = "s"
 lto = true
 strip = true
